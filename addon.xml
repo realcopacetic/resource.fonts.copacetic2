@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="resource.fonts.copacetic2" name="Copacetic 2 Fonts" version="1.0.0" provider-name="realcopacetic">
+    <requires>
+        <import addon="kodi.resource" version="1.0.0" />
+    </requires>
+    <extension point="kodi.resource.font" />
+    <extension point="xbmc.addon.metadata">
+        <platform>all</platform>
+        <license>OFL-1.1</license>
+        <source>https://github.com/realcopacetic/resource.fonts.copacetic2</source>
+        <assets>
+            <icon>resources/icon.png</icon>
+            <fanart>resources/fanart.jpg</fanart>
+        </assets>
+        <summary lang="en_GB">Chinese fonts for the Copacetic 2 skin</summary>
+        <description lang="en_GB">Onest, Sofia Sans Extra Condensed and DM Mono, each merged with Noto Sans SC, so Copacetic 2 can show Simplified Chinese.</description>
+        <summary lang="zh_CN">Copacetic 2 皮肤的中文字体</summary>
+        <description lang="zh_CN">Onest、Sofia Sans Extra Condensed 和 DM Mono 分别与思源黑体（Noto Sans SC）合并，让 Copacetic 2 能显示简体中文。</description>
+    </extension>
+</addon>
