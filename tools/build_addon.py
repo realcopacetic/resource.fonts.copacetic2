@@ -25,12 +25,12 @@ from fontTools.varLib.instancer import instantiateVariableFont
 VERSION = "1.1.0"
 ADDON_ID = "resource.fonts.copacetic2"
 
-# Noto script: (codec of its everyday characters, OS/2 Unicode range 2 bits, code page bit)
+# Noto script: (codecs of its everyday characters, OS/2 Unicode range 2 bits, code page bit)
 # Range 2 bits: 16 CJK punctuation, 17 hiragana, 18 katakana, 20 and 24 Hangul, 27 Han.
 SCRIPTS = {
-    "SC": ("gb2312", (16, 27), 18),
-    "JP": ("cp932", (16, 17, 18, 27), 17),
-    "KR": ("cp949", (16, 20, 24, 27), 19),
+    "SC": (("gb2312",), (16, 27), 18),
+    "JP": (("cp932", "euc_jis_2004"), (16, 17, 18, 27), 17),
+    "KR": (("cp949",), (16, 20, 24, 27), 19),
 }
 
 # (Latin file in the skin's fonts/, Noto weight, merged family less its script, style)
@@ -82,27 +82,29 @@ ADDON_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 """
 
 
-def charset(codec: str) -> set[int]:
-    """A codec's double-byte characters plus punctuation and full-width forms
-    (U+3000–303F, U+FF00–FFEF).
+def charset(codecs: tuple[str, ...]) -> set[int]:
+    """The codecs' double-byte characters plus punctuation and full-width forms
+    (U+3000–303F, U+FF00–FFEF), up to U+FFFF: Kodi draws none above it.
 
-    :param codec: Python name of the character set.
+    :param codecs: Python names of the character sets.
     :return: Code points to keep from Noto.
     """
     chars = set(range(0x3000, 0x3040)) | set(range(0xFF00, 0xFFF0))
-    for pair in product(range(0x81, 0xFF), range(0x40, 0xFF)):
+    for codec, *pair in product(codecs, range(0x81, 0xFF), range(0x40, 0xFF)):
         text = bytes(pair).decode(codec, "ignore")
-        if len(text) == 1:
+        if len(text) == 1 and text <= "\uffff":
             chars.add(ord(text))
     return chars
 
 
-def noto_half(noto: Path, codec: str, weight: int, latin: TTFont, out: Path) -> list[str]:
+def noto_half(
+    noto: Path, codecs: tuple[str, ...], weight: int, latin: TTFont, out: Path
+) -> list[str]:
     """Noto at one weight, cut to the charset less the Latin font's code points and
     any glyph taller than the Latin font's cell, with no hinting or layout tables.
 
     :param noto: Variable Noto Sans SC, JP or KR.
-    :param codec: Character set to keep.
+    :param codecs: Character sets to keep.
     :param weight: wght axis value.
     :param latin: The Latin font it joins.
     :param out: Where to save it.
@@ -115,7 +117,7 @@ def noto_half(noto: Path, codec: str, weight: int, latin: TTFont, out: Path) -> 
     opts.glyph_names = False
     opts.name_IDs = ["*"]
     opts.notdef_outline = True
-    unicodes = charset(codec) - set(latin.getBestCmap())
+    unicodes = charset(codecs) - set(latin.getBestCmap())
     sub = subset.Subsetter(opts)
     sub.populate(unicodes=unicodes)
     sub.subset(font)
@@ -193,13 +195,13 @@ def build(
     :param res: Folder for the merged .ttf.
     :return: The file's name, size and the characters left out.
     """
-    codec, ranges, code_page = SCRIPTS[script]
+    codecs, ranges, code_page = SCRIPTS[script]
     noto = noto_dir / f"NotoSans{script}[wght].ttf"
     out = res / f"{family.replace(' ', '')}-{style}.ttf"
     latin = TTFont(latin_path)
     with tempfile.TemporaryDirectory() as tmp:
         half = Path(tmp, "noto.ttf")
-        dropped = noto_half(noto, codec, weight, latin, half)
+        dropped = noto_half(noto, codecs, weight, latin, half)
         merged = Merger().merge([latin_path, half])
     for tag, attrs in (("hhea", HHEA), ("OS/2", OS2)):
         for attr in attrs:
@@ -237,7 +239,8 @@ def main() -> None:
             print(job.result())
     (addon / "addon.xml").write_text(ADDON_XML.format(id=ADDON_ID, version=VERSION))
     licences = [
-        (skin / "fonts" / d / "OFL.txt").read_text() for d in ("Onest", "SofiaSans", "DMMono")
+        (skin / "fonts" / d / "OFL.txt").read_text()
+        for d in ("Onest", "SofiaSans", "DMMono")
     ]
     heads = [text.split("This Font Software")[0].strip() for text in licences]
     noto_head = "Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'"
