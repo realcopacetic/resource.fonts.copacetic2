@@ -14,8 +14,8 @@ With this add-on installed, the skin's *Noto Sans SC*, *Noto Sans JP* and *Noto 
 
 ### What's in the files
 - Chinese: the characters of GB2312, the everyday simplified set.
-- Japanese: the characters of Windows-31J (JIS X 0208 plus variants common in names, such as 髙 and 﨑), in their Japanese shapes.
-- Korean: all 11,172 Hangul syllables, plus the 4,888 hanja of KS X 1001.
+- Japanese: the characters of Windows-31J (which has variants common in names, such as 髙 and 﨑) and JIS X 0213 plane 1 (which has everyday ones such as 頰 and 剝), in their Japanese shapes.
+- Korean: all 11,172 Hangul syllables, plus 4,885 of the 4,888 hanja of KS X 1001 (Noto lacks 隙 and two duplicates).
 - All three: full-width punctuation (U+3000–303F, U+FF00–FFEF). A few rare symbols that Noto lacks are missing.
 - Latin glyphs, metrics and line heights are byte-for-byte the skin's own fonts, so Latin text lays out exactly as in the Default fontset. Kodi sizes each glyph cell from the font's bounding box, so the few Noto glyphs taller than the Latin font's box are left out rather than letting them shift Latin text.
 - No hinting or layout tables: Kodi renders with FreeType's light hinting, which doesn't use them.
@@ -32,7 +32,7 @@ python3 tools/build_addon.py SKIN_DIR NOTO_DIR OUT_DIR
 `SKIN_DIR` is a `skin.copacetic2` checkout (its `fonts/` folder holds the Latin halves), `NOTO_DIR` holds `NotoSansSC[wght].ttf`, `NotoSansJP[wght].ttf` and `NotoSansKR[wght].ttf` from google/fonts ([SC](https://github.com/google/fonts/tree/main/ofl/notosanssc), [JP](https://github.com/google/fonts/tree/main/ofl/notosansjp), [KR](https://github.com/google/fonts/tree/main/ofl/notosanskr)), and the add-on is written to `OUT_DIR/resource.fonts.copacetic2/`. The `tools/` folder is left out of release zips made with `git archive`.
 
 ### Licence
-All fonts are under the [SIL Open Font License 1.1](LICENSE.txt), with the copyright lines of Onest, Sofia Sans, DM Mono, Noto Sans (Adobe, Reserved Font Name "Source") and Geist Mono (some of DM Mono's Cyrillic letters).
+All fonts are under the [SIL Open Font License 1.1](LICENSE.txt), with the copyright lines of Onest, Noto Sans (Latin, Greek and Cyrillic), Sofia Sans, DM Mono, Noto Sans (Adobe, Reserved Font Name "Source") and Geist Mono (some of DM Mono's Cyrillic letters).
 
 ### Changelog
 **1.1.0**
