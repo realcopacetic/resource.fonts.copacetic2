@@ -1,16 +1,20 @@
-"""Build resource.fonts.copacetic2: C2's Latin fonts merged with Noto Sans SC (N243).
+"""Build resource.fonts.copacetic2: C2's Latin fonts merged with Noto Sans SC, JP
+and KR (N243).
 
-usage: build_addon.py SKIN_DIR NOTO_SC_VARIABLE_TTF OUT_DIR
+usage: build_addon.py SKIN_DIR NOTO_DIR OUT_DIR
 
-SKIN_DIR is a skin.copacetic2 checkout (its fonts/ are the Latin halves);
-the Noto file is google/fonts ofl/notosanssc/NotoSansSC[wght].ttf. Writes
-OUT_DIR/resource.fonts.copacetic2/ (add-on folder) and prints each file's size.
+SKIN_DIR is a skin.copacetic2 checkout (its fonts/ are the Latin halves); NOTO_DIR
+holds NotoSansSC[wght].ttf, NotoSansJP[wght].ttf and NotoSansKR[wght].ttf from
+google/fonts ofl/notosans{sc,jp,kr}/. Writes OUT_DIR/resource.fonts.copacetic2/
+(add-on folder) and prints each file's size.
 Needs fontTools. Plan: coding-notes briefs/2026-11-28-cjk-font-addon.md.
 """
 
 import shutil
 import sys
 import tempfile
+from concurrent.futures import ProcessPoolExecutor
+from itertools import product
 from pathlib import Path
 
 from fontTools import subset
@@ -18,16 +22,24 @@ from fontTools.merge import Merger
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 ADDON_ID = "resource.fonts.copacetic2"
 
-# (Latin file in the skin's fonts/, Noto weight, merged family, style)
+# Noto script: (codec of its everyday characters, OS/2 Unicode range 2 bits, code page bit)
+# Range 2 bits: 16 CJK punctuation, 17 hiragana, 18 katakana, 20 and 24 Hangul, 27 Han.
+SCRIPTS = {
+    "SC": ("gb2312", (16, 27), 18),
+    "JP": ("cp932", (16, 17, 18, 27), 17),
+    "KR": ("cp949", (16, 20, 24, 27), 19),
+}
+
+# (Latin file in the skin's fonts/, Noto weight, merged family less its script, style)
 TARGETS = [
-    ("Onest-Bold.ttf", 700, "Copacetic Onest SC", "Bold"),
-    ("Onest-SemiBold.ttf", 600, "Copacetic Onest SC", "SemiBold"),
-    ("Onest-Medium.ttf", 500, "Copacetic Onest SC", "Medium"),
-    ("SofiaSansExtraCondensed-Bold.ttf", 700, "Copacetic Sofia SC", "Bold"),
-    ("DMMono-Medium.ttf", 500, "Copacetic Mono SC", "Medium"),
+    ("Onest-Bold.ttf", 700, "Copacetic Onest", "Bold"),
+    ("Onest-SemiBold.ttf", 600, "Copacetic Onest", "SemiBold"),
+    ("Onest-Medium.ttf", 500, "Copacetic Onest", "Medium"),
+    ("SofiaSansExtraCondensed-Bold.ttf", 700, "Copacetic Sofia", "Bold"),
+    ("DMMono-Medium.ttf", 500, "Copacetic Mono", "Medium"),
 ]
 
 # Kodi sizes a line from hhea and a cell from head's bbox (GUIFontTTF.cpp:292-322):
@@ -57,35 +69,40 @@ ADDON_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
             <icon>resources/icon.png</icon>
             <fanart>resources/fanart.jpg</fanart>
         </assets>
-        <summary lang="en_GB">Chinese fonts for the Copacetic 2 skin</summary>
-        <description lang="en_GB">Onest, Sofia Sans Extra Condensed and DM Mono, each merged with Noto Sans SC, so Copacetic 2 can show Simplified Chinese.</description>
-        <summary lang="zh_CN">Copacetic 2 皮肤的中文字体</summary>
-        <description lang="zh_CN">Onest、Sofia Sans Extra Condensed 和 DM Mono 分别与思源黑体（Noto Sans SC）合并，让 Copacetic 2 能显示简体中文。</description>
+        <summary lang="en_GB">Chinese, Japanese and Korean fonts for the Copacetic 2 skin</summary>
+        <description lang="en_GB">Onest, Sofia Sans Extra Condensed and DM Mono, each merged with Noto Sans, so Copacetic 2 can show Simplified Chinese, Japanese and Korean.</description>
+        <summary lang="zh_CN">Copacetic 2 皮肤的中文、日文和韩文字体</summary>
+        <description lang="zh_CN">Onest、Sofia Sans Extra Condensed 和 DM Mono 分别与思源黑体（Noto Sans）合并，让 Copacetic 2 能显示简体中文、日文和韩文。</description>
+        <summary lang="ja_JP">Copacetic 2 スキン用の中国語・日本語・韓国語フォント</summary>
+        <description lang="ja_JP">Onest、Sofia Sans Extra Condensed、DM Mono をそれぞれ Noto Sans と統合し、Copacetic 2 で簡体字中国語、日本語、韓国語を表示できるようにします。</description>
+        <summary lang="ko_KR">Copacetic 2 스킨용 중국어, 일본어, 한국어 글꼴</summary>
+        <description lang="ko_KR">Onest, Sofia Sans Extra Condensed, DM Mono를 각각 Noto Sans와 합쳐 Copacetic 2에서 중국어 간체, 일본어, 한국어를 표시할 수 있게 합니다.</description>
     </extension>
 </addon>
 """
 
 
-def charset() -> set[int]:
-    """GB2312 plus full-width punctuation (U+3000–303F, U+FF00–FFEF): 7,631 characters.
+def charset(codec: str) -> set[int]:
+    """A codec's double-byte characters plus punctuation and full-width forms
+    (U+3000–303F, U+FF00–FFEF).
 
+    :param codec: Python name of the character set.
     :return: Code points to keep from Noto.
     """
     chars = set(range(0x3000, 0x3040)) | set(range(0xFF00, 0xFFF0))
-    for lead in range(0xA1, 0xF8):
-        for trail in range(0xA1, 0xFF):
-            try:
-                chars.add(ord(bytes([lead, trail]).decode("gb2312")))
-            except UnicodeDecodeError:
-                pass
+    for pair in product(range(0x81, 0xFF), range(0x40, 0xFF)):
+        text = bytes(pair).decode(codec, "ignore")
+        if len(text) == 1:
+            chars.add(ord(text))
     return chars
 
 
-def noto_half(noto: Path, weight: int, latin: TTFont, out: Path) -> list[str]:
+def noto_half(noto: Path, codec: str, weight: int, latin: TTFont, out: Path) -> list[str]:
     """Noto at one weight, cut to the charset less the Latin font's code points and
     any glyph taller than the Latin font's cell, with no hinting or layout tables.
 
-    :param noto: Variable Noto Sans SC.
+    :param noto: Variable Noto Sans SC, JP or KR.
+    :param codec: Character set to keep.
     :param weight: wght axis value.
     :param latin: The Latin font it joins.
     :param out: Where to save it.
@@ -98,7 +115,7 @@ def noto_half(noto: Path, weight: int, latin: TTFont, out: Path) -> list[str]:
     opts.glyph_names = False
     opts.name_IDs = ["*"]
     opts.notdef_outline = True
-    unicodes = charset() - set(latin.getBestCmap())
+    unicodes = charset(codec) - set(latin.getBestCmap())
     sub = subset.Subsetter(opts)
     sub.populate(unicodes=unicodes)
     sub.subset(font)
@@ -125,7 +142,7 @@ def rename(font: TTFont, family: str, style: str) -> None:
     """Give the merged font its own names: the OFL reserves the originals.
 
     :param font: Merged font.
-    :param family: New family, e.g. "Copacetic Onest SC".
+    :param family: New family, e.g. "Copacetic Onest JP".
     :param style: Weight name, e.g. "SemiBold".
     """
     full = f"{family} {style}"
@@ -147,7 +164,7 @@ def rename(font: TTFont, family: str, style: str) -> None:
         table.setName(value, name_id, 3, 1, 0x409)
     copyright_ = table.getDebugName(0)
     table.setName(
-        f"{copyright_}. Noto Sans SC: Copyright 2014-2021 Adobe "
+        f"{copyright_}. Noto Sans {family[-2:]}: Copyright 2014-2021 Adobe "
         "(http://www.adobe.com/), with Reserved Font Name 'Source'.",
         0,
         3,
@@ -156,51 +173,78 @@ def rename(font: TTFont, family: str, style: str) -> None:
     )
 
 
-def build(latin_path: Path, noto: Path, weight: int, family: str, style: str, out: Path) -> None:
-    """Merge one Latin font with Noto at its weight and save it as out.
+def build(
+    latin_path: Path,
+    noto_dir: Path,
+    script: str,
+    weight: int,
+    family: str,
+    style: str,
+    res: Path,
+) -> str:
+    """Merge one Latin font with one script's Noto at its weight.
 
     :param latin_path: The skin's Latin font.
-    :param noto: Variable Noto Sans SC.
+    :param noto_dir: Folder of the variable Noto files.
+    :param script: Key of SCRIPTS.
     :param weight: Noto's wght for it.
     :param family: Merged family name.
     :param style: Weight name.
-    :param out: The merged .ttf.
+    :param res: Folder for the merged .ttf.
+    :return: The file's name, size and the characters left out.
     """
+    codec, ranges, code_page = SCRIPTS[script]
+    noto = noto_dir / f"NotoSans{script}[wght].ttf"
+    out = res / f"{family.replace(' ', '')}-{style}.ttf"
     latin = TTFont(latin_path)
     with tempfile.TemporaryDirectory() as tmp:
         half = Path(tmp, "noto.ttf")
-        dropped = noto_half(noto, weight, latin, half)
+        dropped = noto_half(noto, codec, weight, latin, half)
         merged = Merger().merge([latin_path, half])
     for tag, attrs in (("hhea", HHEA), ("OS/2", OS2)):
         for attr in attrs:
             setattr(merged[tag], attr, getattr(latin[tag], attr))
-    # CJK Symbols and Punctuation, CJK Unified Ideographs, Halfwidth and Fullwidth Forms
     os2 = merged["OS/2"]
-    os2.ulUnicodeRange2 |= 1 << 16 | 1 << 27
-    os2.ulUnicodeRange3 |= 1 << 4
-    os2.ulCodePageRange1 |= 1 << 18  # GB2312
+    os2.ulUnicodeRange2 |= sum(1 << bit for bit in ranges)
+    os2.ulUnicodeRange3 |= 1 << 4  # Halfwidth and Fullwidth Forms
+    os2.ulCodePageRange1 |= 1 << code_page
     rename(merged, family, style)
     merged.save(out)
-    print(f"  {out.name}: dropped as taller than the Latin cell: {''.join(dropped)}")
+    size = out.stat().st_size / 1e6
+    return f"{out.name} {size:.2f} MB, too tall for the Latin cell: {''.join(dropped)}"
 
 
 def main() -> None:
-    skin, noto, out = map(Path, sys.argv[1:])
+    skin, noto_dir, out = map(Path, sys.argv[1:])
     addon = out / ADDON_ID
     res = addon / "resources"
     res.mkdir(parents=True, exist_ok=True)
-    for latin, weight, family, style in TARGETS:
-        path = res / f"{family.replace(' ', '')}-{style}.ttf"
-        build(skin / "fonts" / latin, noto, weight, family, style, path)
-        print(path.name, round(path.stat().st_size / 1e6, 2), "MB")
+    with ProcessPoolExecutor() as pool:
+        jobs = [
+            pool.submit(
+                build,
+                skin / "fonts" / latin,
+                noto_dir,
+                script,
+                weight,
+                f"{family} {script}",
+                style,
+                res,
+            )
+            for script, (latin, weight, family, style) in product(SCRIPTS, TARGETS)
+        ]
+        for job in jobs:
+            print(job.result())
     (addon / "addon.xml").write_text(ADDON_XML.format(id=ADDON_ID, version=VERSION))
     licences = [
         (skin / "fonts" / d / "OFL.txt").read_text() for d in ("Onest", "SofiaSans", "DMMono")
     ]
     heads = [text.split("This Font Software")[0].strip() for text in licences]
     noto_head = "Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'"
+    # The skin's DM Mono takes some of its Cyrillic letters from Geist Mono.
+    geist = "Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)"
     body = "This Font Software" + licences[0].split("This Font Software", 1)[1]
-    (addon / "LICENSE.txt").write_text("\n".join([*heads, noto_head, "", body]))
+    (addon / "LICENSE.txt").write_text("\n".join([*heads, noto_head, geist, "", body]))
     print("wrote", addon)
 
 
